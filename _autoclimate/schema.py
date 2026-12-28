@@ -29,7 +29,12 @@ SCHEMA = {
                         "perm_hold_string": {"type": "string", "required": False},
                     },
                 },
-                "occupancy_sensor": {"type": "string", "required": True},
+                "occupancy_sensors": {
+                    "type": "list",
+                    "required": True,
+                    "minlength": 1,
+                    "schema": {"type": "string"},
+                },
                 "auto_off_hours": {"type": "number", "required": False},
             },
         },

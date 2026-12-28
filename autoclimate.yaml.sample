@@ -17,19 +17,22 @@ AutoClimate:
       off_state:
         state: "away"
         temp:  55
-      occupancy_sensor: binary_sensor.cabin_occupancy
+      occupancy_sensors: # Any one of them means someone is here
+        - binary_sensor.cabin_occupancy
       auto_off_hours: 36         
     climate.floor_heater:
       off_state:
         state: "perm_hold"              
         temp: 41
         perm_hold_string: "Permanent Hold"
-      occupancy_sensor: binary_sensor.cabin_occupancy
+      occupancy_sensors: # Any one of them means someone is here
+        - binary_sensor.cabin_occupancy
       auto_off_hours: 36             
     climate.garage:
       off_state:
         state: "off"       
-      occupancy_sensor: binary_sensor.garage_occupancy
+      occupancy_sensors: # Any one of them means someone is here
+        - binary_sensor.garage_occupancy
       auto_off_hours: 1        
   
 

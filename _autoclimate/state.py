@@ -6,7 +6,6 @@ import adplus
 from adplus import Hass
 
 adplus.importlib.reload(adplus)
-from _autoclimate.occupancy import Occupancy
 from _autoclimate.utils import climate_name, in_inactive_period
 
 
@@ -79,7 +78,6 @@ class State:
             self.state[climate] = {
                 "offline": None,
                 "state": None,
-                "unoccupied": None,
                 "state_reason": None,
             }
 
@@ -168,7 +166,6 @@ class State:
                 self.state[entity] = {
                     "offline": True,
                     "state": "offline",
-                    "unoccupied": "offline",
                 }
                 continue
             else:
@@ -180,26 +177,6 @@ class State:
             self.state[entity]["state"] = summarized_state
             self.state[entity]["state_reason"] = state_reason
 
-            #
-            # Occupancy
-            #
-            if not self.state[entity]["offline"]:
-                try:
-                    last_on_date = self.hass.get_state(
-                        Occupancy.unoccupied_sensor_name_static(self.appname, entity)
-                    )
-                    if last_on_date == Occupancy.UNOCCUPIED_SINCE_OCCUPIED_VALUE:
-                        self.state[entity]["unoccupied"] = False
-                    elif last_on_date in [None, "off"]:
-                        self.state[entity]["unoccupied"] = None
-                    else:
-                        self.state[entity]["unoccupied"] = (
-                            Occupancy.duration_off_static(self.hass, last_on_date)
-                        )
-                except Exception as err:
-                    self.hass.error(
-                        f"Error getting occupancy for {entity}. Err: {err}."
-                    )
         if not self.is_initialized:
             self.is_initialized = True
             self.hass.log("State is initialized. All values are now available.")
@@ -293,7 +270,7 @@ class State:
 
         # Is away mode?
         elif offconfig["state"] == "away":
-            if attributes.get("preset_mode").lower() != "away_indefinitely":
+            if (attributes.get("preset_mode") or "").lower() != "away_indefinitely":
                 return "on", "Not away mode, but should be", current_temp
             else:
                 # Proper away mode setting?

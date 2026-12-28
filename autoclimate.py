@@ -9,7 +9,6 @@ adplus.importlib.reload(adplus)
 import _autoclimate
 import _autoclimate.laston
 import _autoclimate.mocks
-import _autoclimate.occupancy
 import _autoclimate.schema
 import _autoclimate.state
 import _autoclimate.turn_off
@@ -17,14 +16,12 @@ import _autoclimate.turn_off
 adplus.importlib.reload(_autoclimate)
 adplus.importlib.reload(_autoclimate.state)
 adplus.importlib.reload(_autoclimate.mocks)
-adplus.importlib.reload(_autoclimate.occupancy)
 adplus.importlib.reload(_autoclimate.turn_off)
 adplus.importlib.reload(_autoclimate.laston)
 adplus.importlib.reload(_autoclimate.schema)
 
 from _autoclimate.laston import Laston
 from _autoclimate.mocks import Mocks
-from _autoclimate.occupancy import Occupancy
 from _autoclimate.schema import SCHEMA
 from _autoclimate.state import State
 from _autoclimate.turn_off import TurnOff
@@ -85,14 +82,6 @@ class AutoClimate(adplus.Hass):
             inactive_period=self.inactive_period,
         )
         self.climate_state = self.state_module.state
-
-        self.occupancy_module = Occupancy(
-            hass=self,
-            config=self.entity_rules,
-            appname=self.appname,
-            climates=self.climates,
-            test_mode=self.test_mode,
-        )
 
         self.laston_module = Laston(
             hass=self,
@@ -161,7 +150,7 @@ class AutoClimate(adplus.Hass):
                     and 1 <= end[1] <= 31
                 ):
                     raise Error(
-                        f'Invalid day or month value in inactive_period ({argsn["inactive_period"]})'
+                        f"Invalid day or month value in inactive_period ({argsn['inactive_period']})"
                     )
             except Exception as err:
                 self.error(

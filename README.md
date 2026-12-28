@@ -58,13 +58,11 @@ This listens for changes to watched thermostat climate entities and creates a ma
 4. **Sensors: Temperature**  
     * Creates temp sensors like `sensor.autoclimate_cabin_temperature`. This is the same as normal temperature sensors except if the `climate` is offline, this sensor will report a null value.
     * The existing sensors defined by the integrations will always show the last value, even if the sensor has been down for a week! [Github Issue](https://github.com/home-assistant/core/issues/43897)
-5. **Sensors: Unoccupied Since**  
-Creates sensors like `sensor.autoclimate_cabin_unoccupied_since: <timestamp>`. 
-6. **Sensors: Last On**  
-Creates sensors like `sensor.autoclimate_cabin_laston: <timestamp>`. This is the last time the climate went from "off" to "on" (based on your autoclimate config). (Without this if you turn your climate on remotely to warm up your house, AutoOff will turn it back off. :) )
-7. **AppDaemon Services**  
+5. **Sensors: Last On**  
+Creates sensors like `sensor.autoclimate_cabin_laston: <timestamp>`. This is the last time the climate went from "off" to "on" (based on your autoclimate config). (Turning a climate on restarts its AutoOff clock, so if you warm up your house remotely it gets the full `auto_off_hours` before AutoOff turns it down.)
+6. **AppDaemon Services**  
 Creates AppDaemon services: `is_offline`, `is_on`, `is_off`, `entity_state`, `is_hardoff`. This makes it easy to build your own AppDaemon apps. (Note - you can NOT call these from HomeAssistant.) 
-8. **Test_mode with Mocks**  
+7. **Test_mode with Mocks**  
 (This is for advanced users and developers.)  
 When you set `run_mocks: true` and `test_mode: true`, it will run the automation and print to the log, but not actually take the actions (like turning off the thermostat.) If you set mocks (see `autoclimate.yaml.sample`), it will set each entity to the given state, wait a second, and then run the next mock.
 
@@ -79,7 +77,9 @@ See [autoclimate.yaml.sample](./autoclimate.yaml.sample)
 ## AutoOff functionality
 * Relies on the configuration to determine if an entity is off or not
 * Requires: `auto_off_hours` to be set to attempt auto-off
-* Will run on every climate update and will poll at frequency: `poll_frequency`
+* `occupancy_sensors` is a list. Any one of them seeing someone means the room is occupied. If none does and one can't be read, it waits
+* Checks every `poll_frequency` hours, and logs one `autooff check:` line each time
+* Turns a climate off once `auto_off_hours` have passed since the room emptied or the climate was last turned on, whichever is later
 * If `turn_on_error_off: true` will attempt to turn *on* a thermostat that is incorrectly 
   in a hard-off state. ("hard_off" is when the thermostat is set to 'off' and won't run at all.)
 
@@ -94,15 +94,12 @@ friendly_name: autoclimate State
 summary_state: 'off'
 cabin_offline: false
 cabin_state: 'off'
-cabin_unoccupied: 43.35
 cabin_state_reason: 'Away mode at proper temp: 55'
 floor_heater_offline: false
 floor_heater_state: 'off'
-floor_heater_unoccupied: 43.35
 floor_heater_state_reason: Perm hold at 41
 garage_offline: false
 garage_state: 'off'
-garage_unoccupied: 68.02
 garage_state_reason: Thermostat is off
 ```
 
@@ -114,7 +111,6 @@ garage_state_reason: Thermostat is off
 |entity_offline|boolean|true \| false|
 |entity_state|string|on \| off \| offline \| error | Summarized state for this entity
 |entity_state_reason|string|*explanation*|Explanation of why. Helpful for debugging.
-|entity_unoccupied|float|*duration*|How long the autooff sensor has shown unoccupied.
 
 ## Event: Turn heat off
 ### `app.autoclimate_turn_off_all` 
@@ -167,9 +163,6 @@ A few sub points:
 * Return value when offline: `math.nan`
 * [Github Issue](https://github.com/home-assistant/core/issues/43897)
 * [FIXED Github](https://github.com/home-assistant/core/pull/51873)
-
-## Sensors: _unoccupied_since
-See the description above in Features.
 
 ## Sensors: _laston
 See the description above in Features.

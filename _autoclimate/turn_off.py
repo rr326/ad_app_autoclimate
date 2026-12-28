@@ -2,16 +2,21 @@
 
 import datetime as dt
 import json  # noqa
-from typing import Optional, Union
+from typing import Optional
 
 import adplus
-import pytz
 from adplus import Hass
 
 adplus.importlib.reload(adplus)
 from _autoclimate.laston import Laston
 from _autoclimate.schema import SCHEMA
-from _autoclimate.utils import in_inactive_period
+from _autoclimate.utils import (
+    as_datetime,
+    climate_name,
+    hours_between,
+    in_inactive_period,
+    is_someone_here,
+)
 
 
 class TurnOff:
@@ -46,8 +51,19 @@ class TurnOff:
         if not self.any_autooff():
             self.hass.log("autooff: Not configured. Will not run.")
         else:
+            limits = {
+                climate: f"{rule['auto_off_hours']}h"
+                for climate, rule in self.aconfig.items()
+                if "auto_off_hours" in rule
+            }
+            self.hass.log(
+                f"autooff: On. Limits: {limits}. Checks every {self.poll_frequency}h."
+            )
+            # The laston sensors it reads are created just after startup.
             self.hass.run_every(
-                self.autooff_scheduled_cb, "now", self.poll_frequency * 60 * 60
+                self.autooff_scheduled_cb,
+                self.hass.get_now() + dt.timedelta(minutes=1),
+                self.poll_frequency * 60 * 60,
             )
 
     def init_listeners(self):
@@ -101,9 +117,7 @@ class TurnOff:
         # Set to "off"
         if config["off_state"]["state"] == "off":
             if not test_mode:
-                self.hass.call_service(
-                    "climate/turn_off", entity_id=climate
-                )
+                self.hass.call_service("climate/turn_off", entity_id=climate)
             self.hass.lb_log(f"{climate} - Turn off")
 
         # Set to "away"
@@ -169,70 +183,71 @@ class TurnOff:
 
     def autooff_scheduled_cb(self, kwargs):
         """
-        Turn off any thermostats that have been on too long.
+        Turn off any thermostats that have been on too long in an empty room.
+
+        The clock starts when the room emptied or the heat was last
+        turned on, whichever is later. So heat turned on remotely gets the full
+        limit, but does not stay on forever if nobody comes.
         """
         if in_inactive_period(self.hass, self.inactive_period):
+            self.hass.log("autooff check: in inactive_period. Skipped.")
             return
 
+        # One line per check, whatever happens, so the log shows it is running.
+        results = []
         for climate, state in self.climate_state.items():
-            self.hass.debug(f'autooff: {climate} - {state["state"]}')
+            try:
+                result = self.autooff_climate(climate, state["state"])
+            except Exception as err:  # One bad room must not stop the others.
+                result = f"ERROR {err!r}"
+                self.hass.error(f"autooff: {climate}: {err!r}")
+            results.append(f"{climate_name(climate)} {result}")
+        self.hass.log(f"autooff check: {' | '.join(results)}")
 
-            config = self.aconfig.get(climate)
-            if not config:
-                continue
-            if "auto_off_hours" not in config:
-                continue
-            if state["state"] == "off":
-                continue
-            if state["offline"]:
-                continue  # Can't do anything
-            if state["state"] == "error_off" and self.turn_on_error_off:
-                # Off but should not be
-                self.hass.log(
-                    f"{climate} is off but should not be! Attempting to turn on."
-                )
-                if not self.test_mode:
-                    self.hass.call_service(
-                        "climate/turn_on", entity_id=climate
-                    )
-                self.hass.lb_log(f"{climate} - Turned thermostat on.")
+    def autooff_climate(self, climate: str, state: Optional[str]) -> str:
+        """Turn off one climate if it is due. Returns what was decided and why."""
+        limit = self.aconfig[climate].get("auto_off_hours")
+        if limit is None:
+            return "has no limit"
 
-            hours_unoccupied = self.climate_state[climate]["unoccupied"]
+        if state == "error_off" and self.turn_on_error_off:
+            # Off but should not be
+            self.hass.log(f"{climate} is off but should not be! Attempting to turn on.")
+            if not self.test_mode:
+                self.hass.call_service("climate/turn_on", entity_id=climate)
+            self.hass.lb_log(f"{climate} - Turned thermostat on.")
+            return "was off but should not be. Turned on"
 
-            if hours_unoccupied is None:
-                self.hass.warn(
-                    f"Programming error - hours_unoccupied None for {climate}"
-                )
-            elif hours_unoccupied < 0:
-                self.hass.warn(
-                    f"Programming error - Negative duration off for {climate}: {hours_unoccupied}"
-                )
-            elif hours_unoccupied == 0:
-                # Currently off
-                pass
-            elif hours_unoccupied > config["auto_off_hours"] or self.test_mode:
-                # Maybe turn off?
+        if state != "on":
+            return f"{state}"
 
-                # First check to see if someone turned it on since last off.
-                laston_sensor = Laston.laston_sensor_name_static(self.appname, climate)
-                laston_date = self.hass.get_state(laston_sensor)
-                if self.hours_since_laston(laston_date) < hours_unoccupied:
-                    self.hass.log(
-                        f"Autooff - NOT turning off {climate}. hours_unoccupied: {hours_unoccupied}. But last turned on: {laston_date}"
-                    )
-                    continue
+        occupancy, empty_since = is_someone_here(
+            self.hass, self.aconfig[climate]["occupancy_sensors"]
+        )
+        if empty_since is None:
+            return f"on, {occupancy}. Leaving on"
 
-                # Turn off
-                self.hass.lb_log(f"Autooff - Turning off {climate}")
-                if not self.test_mode:
-                    self.turn_off_climate(climate)
+        now: dt.datetime = self.hass.get_now()  # type: ignore
+        turned_on = self.turned_on(climate)
+        clock_start = max(empty_since, turned_on) if turned_on else empty_since
+        on_for = f"{hours_between(turned_on, now):.1f}h" if turned_on else "a long time"
+        reason = (
+            f"on for {on_for}, empty for {hours_between(empty_since, now):.1f}h, "
+            f"limit {limit}h"
+        )
+        if hours_between(clock_start, now) <= limit and not self.test_mode:
+            return f"{reason}. Leaving on"
 
-    def hours_since_laston(self, laston_date: Union[str, dt.datetime]) -> float:
-        if laston_date in [None, "None"]:
-            laston_date = dt.datetime(
-                dt.MINYEAR, 1, 1, tzinfo=pytz.timezone(str(self.hass.get_timezone()))
-            )
-        elif isinstance(laston_date, str):
-            laston_date = dt.datetime.fromisoformat(laston_date)
-        now = self.hass.get_now()
-        return (now - laston_date).total_seconds() / (60 * 60)  # type: ignore
+        self.turn_off_climate(climate, test_mode=self.test_mode)
+        self.hass.lb_log(f"Autooff - Turned off {climate}: {reason}")
+        return f"{reason}. TURNED OFF"
+
+    def turned_on(self, climate: str) -> Optional[dt.datetime]:
+        """When the heat was turned on. None if that was before HA's history."""
+        value = self.hass.get_state(
+            Laston.laston_sensor_name_static(self.appname, climate)
+        )
+        # HA can show a missing date as "off".
+        if value in [None, "None", "off", "unknown", "unavailable"]:
+            return None
+        return as_datetime(value)
