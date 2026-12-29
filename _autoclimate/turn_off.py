@@ -18,6 +18,9 @@ from _autoclimate.utils import (
     is_someone_here,
 )
 
+# Seconds between setting a permanent hold and setting its temperature.
+HOLD_DELAY = 10
+
 
 class TurnOff:
     def __init__(
@@ -139,15 +142,19 @@ class TurnOff:
         # Set to "perm_hold"
         elif config["off_state"]["state"] == "perm_hold":
             if not test_mode:
-                self.hass.call_service(
-                    "climate/set_temperature",
-                    entity_id=climate,
-                    temperature=config["off_state"]["temp"],
-                )
+                # Nuheat sends the hold and the target together, filling in the other
+                # one from its last reading. That is out of date for about 2 seconds
+                # after a change, so wait before the second command.
                 self.hass.call_service(
                     "climate/set_preset_mode",
                     entity_id=climate,
                     preset_mode="Permanent Hold",
+                )
+                self.hass.run_in(
+                    self.set_temperature_cb,
+                    HOLD_DELAY,
+                    climate=climate,
+                    temperature=config["off_state"]["temp"],
                 )
             self.hass.log(
                 f"{climate} - Set Perm Hold to {config['off_state']['temp']}. "
@@ -156,6 +163,13 @@ class TurnOff:
         # Invalid config
         else:
             self.hass.error(f"Programming error. Unexpected off_rule: {config}")
+
+    def set_temperature_cb(self, kwargs):
+        self.hass.call_service(
+            "climate/set_temperature",
+            entity_id=kwargs["climate"],
+            temperature=kwargs["temperature"],
+        )
 
     def cb_turn_off_climate(self, event_name, data, kwargs):
         """
